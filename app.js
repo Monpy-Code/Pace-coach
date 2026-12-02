@@ -1077,10 +1077,10 @@
         }
         healthUi.message = "최근 " + HEALTH_DAYS + "일 러닝을 찾는 중…";
         renderKeepingScroll();
-        return plugin.queryWorkouts({ startDate: range.startDate, endDate: range.endDate, limit: 300, ascending: false });
+        return queryRunningWorkouts(plugin, range);
       })
-      .then(function (res) {
-        items = ((res && res.workouts) || []).filter(isRunningWorkout).map(toHealthItem).filter(function (it) { return !!it; });
+      .then(function (list) {
+        items = list.map(toHealthItem).filter(function (it) { return !!it; });
         return items;
       })
       .then(function (list) {
@@ -1106,6 +1106,30 @@
         if (err && err.kind) healthFail(err.kind, err.message);
         else healthFail("error", "기록을 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요." + (err && err.message ? " (" + err.message + ")" : ""));
       });
+  }
+
+  /* 러닝 종류만 네이티브에서 걸러 조회한다(걷기·기타 운동까지 집계하지 않도록). */
+  function queryRunningWorkouts(plugin, range) {
+    var types = ["running", "runningTreadmill"];
+    return Promise.all(types.map(function (t) {
+      return plugin.queryWorkouts({ workoutType: t, startDate: range.startDate, endDate: range.endDate, limit: 200, ascending: false })
+        .then(function (r) { return { ok: true, list: (r && r.workouts) || [] }; })
+        .catch(function (e) { return { ok: false, error: e }; });
+    })).then(function (res) {
+      var anyOk = res.some(function (x) { return x.ok; });
+      if (!anyOk) throw (res[0] && res[0].error) || new Error("queryWorkouts failed");
+      var seen = {};
+      var out = [];
+      res.forEach(function (x) {
+        x.list.forEach(function (w) {
+          var key = (w && w.platformId) || (w && w.startDate) || JSON.stringify(w);
+          if (seen[key]) return;
+          seen[key] = true;
+          if (isRunningWorkout(w)) out.push(w);
+        });
+      });
+      return out;
+    });
   }
 
   function openHealthSettings() {
