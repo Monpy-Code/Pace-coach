@@ -16,9 +16,18 @@ apps/pace-coach/
 ├── manifest.json                     PWA 매니페스트 (standalone, 아이콘 3종)
 ├── sw.js                             서비스 워커 (네트워크 우선 + 오프라인 캐시)
 ├── README.md
-└── assets/
-    ├── icon-192.png / icon-512.png / icon-180.png / icon-maskable-512.png
-    └── samsung-health-sample.svg     '캡처 인식 체험'용 샘플 삼성헬스 화면
+├── assets/
+│   ├── icon-192.png / icon-512.png / icon-180.png / icon-maskable-512.png
+│   └── samsung-health-sample.svg     '캡처 인식 체험'용 샘플 삼성헬스 화면
+│
+├── package.json                      Capacitor 의존성 · 빌드 스크립트
+├── capacitor.config.json             appId com.monpy.pacecoach, appName '페이스 코치', webDir www
+├── scripts/
+│   ├── prepare-web.js                루트 PWA 파일만 www/ 로 복사 (node_modules·android 제외)
+│   ├── generate-android-assets.py    아이콘·스플래시를 android/app/src/main/res 로 변환
+│   └── node-os-shim.js               passwd 엔트리 없는 컨테이너에서 cap CLI 실행용 shim
+├── www/                              prepare:web 산출물 (git 제외)
+└── android/                          Capacitor 안드로이드 네이티브 프로젝트
 ```
 
 
@@ -40,6 +49,41 @@ python3 -m http.server 8000
 2. GitHub → Settings → Pages → Source: `Deploy from a branch` → `main` / `/ (root)`.
 3. 잠시 후 `https://<계정>.github.io/<저장소>/` 에서 열립니다. (모든 경로가 상대경로라 하위 경로 배포도 그대로 동작)
 4. 갤럭시 Chrome에서 열고 **⋮ → 앱 설치(홈 화면에 추가)** → 아이콘으로 실행하면 주소창 없는 앱처럼 뜹니다.
+
+## 안드로이드 앱 (APK, Capacitor)
+
+같은 웹 코드를 [Capacitor](https://capacitorjs.com) 로 감싼 안드로이드 앱입니다. 웹 자산은 `www/` 로만 복사되므로 GitHub Pages 루트 구조는 그대로 유지됩니다.
+
+| 항목 | 값 |
+|---|---|
+| App ID | `com.monpy.pacecoach` |
+| App Name | 페이스 코치 |
+| minSdk / targetSdk | 24 / 36 (compileSdk 36, Capacitor 8.6) |
+| 웹 로드 | `https://localhost` (`server.androidScheme: https`) |
+| 아이콘 | `assets/icon-512.png` 계열을 어댑티브 아이콘(+`#131A24` 배경)과 레거시 아이콘으로 변환, 스플래시도 같은 로고로 대체 |
+
+### 빌드
+
+```bash
+cd apps/pace-coach
+npm install                       # @capacitor/core · cli · android
+npm run prepare:web               # 루트 PWA 파일 → www/
+npx cap add android               # 최초 1회
+npm run sync:android              # prepare:web + cap sync
+cd android && ./gradlew assembleDebug
+# 결과: android/app/build/outputs/apk/debug/app-debug.apk (debug 키로 서명 → 사이드로드 설치 가능)
+```
+
+- JDK 17 이상과 Android SDK(platform 36, build-tools 36)가 필요합니다. `android/local.properties` 에 `sdk.dir` 을 지정하거나 `ANDROID_HOME` 을 쓰세요.
+- 아이콘·스플래시를 다시 만들려면: `python3 scripts/generate-android-assets.py` (Pillow 필요).
+- GitHub Actions 로 빌드하려면 `actions/setup-java`(JDK 17) + `./gradlew assembleDebug` + `actions/upload-artifact` 워크플로우를 추가하면 됩니다. 단, 저장소 토큰에 `workflows` 스코프가 없으면 워크플로우 파일 푸시가 거부됩니다(그 경우 GitHub 웹 편집기로 직접 추가).
+
+### WebView에서 달라지는 부분
+
+- **Service Worker**: `https://localhost` 라 보안 컨텍스트이므로 등록은 되지만, 자산이 이미 앱에 내장돼 있어 오프라인 캐시는 사실상 불필요합니다(실패해도 무시).
+- **사진 선택**: `<input type="file" accept="image/*">` 는 Capacitor의 `onShowFileChooser` 로 시스템 포토피커를 엽니다. 저장소 권한(`READ_MEDIA_IMAGES`)은 필요하지 않습니다(SAF/포토피커가 content URI 로 전달).
+- **Tesseract.js**: 무료 OCR 엔진·학습데이터는 jsDelivr CDN(HTTPS)에서 받아오므로 `INTERNET` 권한만 있으면 됩니다. 첫 인식 때만 네트워크가 필요합니다.
+- **상태바/제스처바 여백**: Capacitor 8의 SystemBars 플러그인이 `--safe-area-inset-top/bottom` 을 주입하고, `styles.css` 가 `env()` 와 그 값을 `max()` 로 합쳐 상단바·탭바 여백을 잡습니다(웹/PWA에서는 기존과 동일하게 0).
 
 ## 캡처 자동 인식 (v1.2)
 

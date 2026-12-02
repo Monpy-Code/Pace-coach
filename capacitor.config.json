@@ -1,0 +1,18 @@
+{
+  "appId": "com.monpy.pacecoach",
+  "appName": "페이스 코치",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": true
+  },
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "SystemBars": {
+      "style": "dark",
+      "insetsHandling": "css"
+    }
+  }
+}

@@ -1,3 +1,24 @@
+# --- web / PWA (GitHub Pages 는 루트 파일을 그대로 씁니다) ---
 .cache/
 .DS_Store
 *.log
+
+# --- Capacitor / Android 빌드 산출물 ---
+node_modules/
+www/
+package-lock.json.bak
+
+# --- Android (android/.gitignore 와 중복되지만 루트에서도 막아둠) ---
+android/app/build/
+android/build/
+android/.gradle/
+android/local.properties
+android/capacitor-cordova-android-plugins/
+android/app/src/main/assets/public/
+android/.kotlin/
+
+# --- 산출물 ---
+*.apk
+*.aab
+*.ap_
+*.dex

@@ -6,7 +6,7 @@
   "use strict";
 
   var LS_KEY = "pacecoach.v1";
-  var APP_VERSION = "1.3.1";
+  var APP_VERSION = "1.3.2";
   var DAY = 86400000;
 
   /* ------------------------------------------------------------------ *
