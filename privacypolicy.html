@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>페이스 코치 · 개인정보 및 건강 데이터 안내</title>
+<style>
+  body {
+    margin: 0; padding: 28px 20px 56px;
+    background: #080b0f; color: #eef3f7;
+    font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
+    font-size: 14px; line-height: 1.75; letter-spacing: -0.01em;
+  }
+  main { max-width: 640px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 4px; letter-spacing: -0.03em; }
+  h2 { font-size: 15px; margin: 26px 0 8px; color: #c7f64b; }
+  p, li { color: #c3ced9; }
+  ul { padding-left: 20px; margin: 8px 0; }
+  li { margin: 4px 0; }
+  .sub { color: #67737f; font-size: 12px; margin-bottom: 18px; }
+  .box { margin-top: 14px; padding: 12px 14px; border-radius: 12px;
+         background: rgba(199,246,75,.05); border: 1px solid rgba(199,246,75,.22); }
+  a { color: #c7f64b; }
+</style>
+</head>
+<body>
+<main>
+  <h1>페이스 코치 — 개인정보 및 건강 데이터 안내</h1>
+  <p class="sub">최종 갱신: 2026-12-02 · 앱 버전 1.4.0</p>
+
+  <p>페이스 코치는 러닝 훈련 계획을 계산하는 개인용 앱입니다. 서버나 계정이 없고, 입력한 기록은 사용자의 기기 안에만 저장됩니다.</p>
+
+  <h2>1. 헬스 커넥트에서 읽는 데이터</h2>
+  <p>안드로이드 앱에서 사용자가 직접 [삼성헬스 기록 불러오기]를 눌렀을 때만, 읽기 전용 권한으로 아래 항목을 가져옵니다.</p>
+  <ul>
+    <li>운동 세션(걷기/러닝 등 운동 기록의 종류·시작·종료 시각)</li>
+    <li>거리</li>
+    <li>심박수</li>
+    <li>소모 칼로리</li>
+    <li>걸음수(케이던스 추정에 사용)</li>
+  </ul>
+  <p>쓰기 권한은 요청하지 않으며, 헬스 커넥트의 데이터를 수정하거나 삭제하지 않습니다. 가져온 데이터는 사용자가 선택한 러닝만 기록으로 저장됩니다.</p>
+
+  <h2>2. 데이터가 저장되고 전송되는 곳</h2>
+  <ul>
+    <li>기록은 브라우저/앱의 <b>localStorage</b>(기기 내부)에만 저장됩니다.</li>
+    <li>서버, 클라우드, 광고·분석 도구로 전송하지 않습니다.</li>
+    <li>사진 캡처 인식(OCR)은 기기 안에서 동작하며, 사용자가 직접 API 키를 넣은 경우에만 선택한 제공사(Anthropic/OpenAI)로 캡처 이미지가 전송됩니다.</li>
+    <li>[JSON 내보내기]로 만든 파일은 사용자가 고른 위치에 저장되며, API 키는 포함되지 않습니다.</li>
+  </ul>
+
+  <h2>3. 권한을 끄거나 데이터를 지우는 방법</h2>
+  <ul>
+    <li>헬스 커넥트 권한: 헬스 커넥트 앱 → 앱 및 권한 → 페이스 코치 → 권한 해제(또는 앱 설정의 [헬스 커넥트 설정] 버튼).</li>
+    <li>앱 기록 삭제: 설정 → 모든 데이터 초기화, 또는 앱 삭제.</li>
+  </ul>
+
+  <div class="box">
+    <p>헬스 커넥트에서 읽은 데이터는 이 앱의 기능(러닝 기록·페이스 계산·훈련 계획)에만 사용합니다. 진단이나 치료 목적의 의료 정보로 사용하지 않습니다.</p>
+  </div>
+
+  <h2>4. 문의</h2>
+  <p>개발자: Monpy · <a href="https://github.com/Monpy-Code/Pace-coach">github.com/Monpy-Code/Pace-coach</a></p>
+</main>
+</body>
+</html>

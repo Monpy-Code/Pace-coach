@@ -2,6 +2,7 @@
 
 목표 대회까지 **D-Day를 세고, 그날까지의 주간 훈련을 자동으로 짜주는** 모바일 우선 웹 앱(PWA)입니다.
 삼성헬스 캡처를 올리면 **API 키 없이도** 브라우저 안에서 숫자를 읽어 기록을 채우고(무료 OCR), 저장하는 순간 훈련 페이스와 예상 완주 기록이 다시 계산됩니다.
+안드로이드 앱(v1.4~)에서는 **헬스 커넥트로 최근 30일 러닝을 자동으로 불러올 수도** 있습니다.
 
 - 순수 정적 파일 (HTML/CSS/JS, 빌드 없음) → GitHub Pages 등 아무 정적 호스팅에나 그대로 올릴 수 있습니다.
 - 데이터는 브라우저 `localStorage`에만 저장됩니다. 서버·계정 없음.
@@ -15,6 +16,7 @@ apps/pace-coach/
 ├── app.js                            상태·계산·렌더링 전부 (프레임워크 없음)
 ├── manifest.json                     PWA 매니페스트 (standalone, 아이콘 3종)
 ├── sw.js                             서비스 워커 (네트워크 우선 + 오프라인 캐시)
+├── privacypolicy.html                헬스 커넥트 권한 사용 이유 안내(앱 내 WebView + 웹 공개)
 ├── README.md
 ├── assets/
 │   ├── icon-192.png / icon-512.png / icon-180.png / icon-maskable-512.png
@@ -58,7 +60,9 @@ python3 -m http.server 8000
 |---|---|
 | App ID | `com.monpy.pacecoach` |
 | App Name | 페이스 코치 |
-| minSdk / targetSdk | 24 / 36 (compileSdk 36, Capacitor 8.6) |
+| minSdk / targetSdk | 26 / 36 (compileSdk 36, Capacitor 8.6) |
+| Health Connect | `@capgo/capacitor-health` 8.14.1 (읽기 전용 6종) |
+| 버전 | 웹·앱 공통 1.4.0 (versionCode 2) |
 | 웹 로드 | `https://localhost` (`server.androidScheme: https`) |
 | 아이콘 | `assets/icon-512.png` 계열을 어댑티브 아이콘(+`#131A24` 배경)과 레거시 아이콘으로 변환, 스플래시도 같은 로고로 대체 |
 
@@ -66,7 +70,7 @@ python3 -m http.server 8000
 
 ```bash
 cd apps/pace-coach
-npm install                       # @capacitor/core · cli · android
+npm install                       # @capacitor/core · cli · android · @capgo/capacitor-health
 npm run prepare:web               # 루트 PWA 파일 → www/
 npx cap add android               # 최초 1회
 npm run sync:android              # prepare:web + cap sync
@@ -84,6 +88,18 @@ cd android && ./gradlew assembleDebug
 - **사진 선택**: `<input type="file" accept="image/*">` 는 Capacitor의 `onShowFileChooser` 로 시스템 포토피커를 엽니다. 저장소 권한(`READ_MEDIA_IMAGES`)은 필요하지 않습니다(SAF/포토피커가 content URI 로 전달).
 - **Tesseract.js**: 무료 OCR 엔진·학습데이터는 jsDelivr CDN(HTTPS)에서 받아오므로 `INTERNET` 권한만 있으면 됩니다. 첫 인식 때만 네트워크가 필요합니다.
 - **상태바/제스처바 여백**: Capacitor 8의 SystemBars 플러그인이 `--safe-area-inset-top/bottom` 을 주입하고, `styles.css` 가 `env()` 와 그 값을 `max()` 로 합쳐 상단바·탭바 여백을 잡습니다(웹/PWA에서는 기존과 동일하게 0).
+- **헬스 커넥트**: `@capgo/capacitor-health` 네이티브 플러그인으로만 동작하며, 웹에서는 카드가 렌더링되지 않습니다. 앱 안에서 권한 사용 이유를 보여줘야 하므로 `privacypolicy.html` 이 `www/` 를 통해 `assets/public/` 에 함께 들어갑니다(Health Connect 설정의 '앱 정보'에서 열림).
+
+## 삼성헬스 자동 불러오기 (v1.4 · 헬스 커넥트, 안드로이드 앱 전용)
+
+앱의 **기록(+) 탭** 맨 위에 [삼성헬스 기록 불러오기] 카드가 있습니다. 웹(PWA)에서는 이 카드가 보이지 않고, 캡처 OCR은 그대로 동작합니다.
+
+1. `isAvailable()` → `requestAuthorization()` 순서로 헬스 커넥트 연결과 읽기 권한을 확인합니다(거부·미설치 시 안내와 [헬스 커넥트 설정] 버튼).
+2. 최근 30일 운동 세션 중 `running` / `runningTreadmill` 만 골라 날짜·거리(km)·시간(초)·평균 페이스·칼로리·평균 심박·케이던스(걸음수로 추정)를 보여줍니다.
+3. 이미 저장된 기록과 **같은 날짜 + 거리 100m 이내**면 *이미 저장됨* 으로 표시하고 선택에서 빼 둡니다. 워치·폰이 같은 러닝을 중복 기록한 세션도 한 건만 남깁니다.
+4. 사용자가 고른 기록만 저장하며, 저장 스키마는 기존 러닝 기록과 동일합니다(`date`, `distanceKm`, `durationSec`, `avgHr`, `cadence`, `condition`, `memo`, `source: "health"`).
+
+읽기 전용 권한(6종): `READ_EXERCISE`, `READ_DISTANCE`, `READ_HEART_RATE`, `READ_ACTIVE_CALORIES_BURNED`, `READ_TOTAL_CALORIES_BURNED`, `READ_STEPS`. 플러그인 매니페스트가 선언하는 쓰기·기타 권한은 `tools:node="remove"` 로 병합 단계에서 제거합니다.
 
 ## 캡처 자동 인식 (v1.2)
 

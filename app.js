@@ -6,7 +6,7 @@
   "use strict";
 
   var LS_KEY = "pacecoach.v1";
-  var APP_VERSION = "1.3.2";
+  var APP_VERSION = "1.4.0";
   var DAY = 86400000;
 
   /* ------------------------------------------------------------------ *
@@ -858,7 +858,7 @@
       '<div class="grow">' +
       '<div class="row-between"><div class="km num">' + fmtKm(r.distanceKm) + ' km <span class="small dim" style="font-weight:500">' + fmtTime(r.durationSec) + " · " + fmtPace(pace) + "</span></div>" +
       '<span class="chip ' + cond[1] + '">' + cond[0] + "</span></div>" +
-      '<div class="meta">' + (r.avgHr ? "심박 " + r.avgHr + "bpm" : "") + (r.cadence ? " · " + r.cadence + "spm" : "") + (r.source === "sample" ? " · 샘플" : r.source === "ai" ? " · AI 추출" : r.source === "ocr" ? " · OCR 인식" : "") + "</div>" +
+      '<div class="meta">' + (r.avgHr ? "심박 " + r.avgHr + "bpm" : "") + (r.cadence ? " · " + r.cadence + "spm" : "") + (r.source === "sample" ? " · 샘플" : r.source === "ai" ? " · AI 추출" : r.source === "ocr" ? " · OCR 인식" : r.source === "health" ? " · 헬스 커넥트" : "") + "</div>" +
       (r.memo ? '<div class="memo">' + esc(r.memo) + "</div>" : "") +
       diagChips(diag) +
       '<div class="coach">' + esc(coachNote(r, diag)) + "</div>" +
@@ -867,12 +867,389 @@
       "</div></div>";
   }
 
+  /* ------------------------------------------------------------------ *
+   *  삼성헬스 · 헬스 커넥트 (안드로이드 앱 전용)
+   *  - 읽기 전용: 운동(러닝) · 거리 · 심박 · 칼로리 · 걸음수
+   *  - 웹(PWA)에서는 이 카드가 아예 그려지지 않는다.
+   * ------------------------------------------------------------------ */
+  var HEALTH_READ_TYPES = ["workouts", "distance", "calories", "totalCalories", "heartRate", "steps"];
+  var HEALTH_DAYS = 30;
+  var HEALTH_DUP_KM = 0.1; // 같은 날 100m 이내 차이면 같은 러닝으로 본다
+  var healthUi = { status: "idle", message: "", items: [], busy: false, scannedAt: 0 };
+  var healthBridge = null;
+
+  function isNativeApp() {
+    try {
+      return !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === "function" && window.Capacitor.isNativePlatform());
+    } catch (e) { return false; }
+  }
+
+  /* @capgo/capacitor-health 플러그인은 네이티브에서 Health 이름으로 브리지에 등록된다 */
+  function healthPlugin() {
+    if (!isNativeApp()) return null;
+    if (healthBridge) return healthBridge;
+    var cap = window.Capacitor;
+    try {
+      if (cap.Plugins && cap.Plugins.Health) healthBridge = cap.Plugins.Health;
+      else if (typeof cap.registerPlugin === "function") healthBridge = cap.registerPlugin("Health");
+    } catch (e) { healthBridge = null; }
+    return healthBridge;
+  }
+
+  function healthRange() {
+    var end = new Date();
+    return {
+      startDate: new Date(end.getTime() - HEALTH_DAYS * DAY).toISOString(),
+      endDate: end.toISOString()
+    };
+  }
+
+  function localDateOf(isoStr) {
+    var d = new Date(isoStr);
+    return isNaN(d.getTime()) ? null : iso(d);
+  }
+  function localTimeOf(isoStr) {
+    var d = new Date(isoStr);
+    return isNaN(d.getTime()) ? "" : pad(d.getHours()) + ":" + pad(d.getMinutes());
+  }
+
+  function friendlySource(name) {
+    var v = String(name || "");
+    if (!v) return "";
+    if (/shealth/i.test(v) || v === "com.sec.android.app.shealth") return "삼성헬스";
+    if (/strava/i.test(v)) return "Strava";
+    if (/garmin/i.test(v)) return "Garmin";
+    if (/fitbit/i.test(v)) return "Fitbit";
+    if (/google/i.test(v) || /fitness/i.test(v)) return "Google 피트니스";
+    return v.indexOf(".") >= 0 ? "" : v; // 패키지명은 화면에 그대로 노출하지 않음
+  }
+
+  function isRunningWorkout(w) {
+    var t = String((w && w.workoutType) || "");
+    return t === "running" || t === "runningTreadmill";
+  }
+
+  /* 헬스 커넥트 운동 세션 → 기록 후보 */
+  function toHealthItem(w) {
+    var startMs = new Date(w.startDate).getTime();
+    var endMs = new Date(w.endDate).getTime();
+    if (isNaN(startMs)) return null;
+    var dur = Number(w.duration) > 0 ? Math.round(Number(w.duration)) : Math.round((endMs - startMs) / 1000);
+    var meters = Number(w.totalDistance);
+    var km = isFinite(meters) && meters > 0 ? Math.round(meters / 10) / 100 : 0;
+    return {
+      id: String(w.platformId || startMs),
+      startMs: startMs,
+      date: localDateOf(w.startDate),
+      timeText: localTimeOf(w.startDate),
+      distanceKm: km,
+      durationSec: dur > 0 ? dur : 0,
+      kcal: Number(w.totalEnergyBurned) > 0 ? Math.round(Number(w.totalEnergyBurned)) : null,
+      sourceName: friendlySource(w.sourceName || w.sourceId),
+      avgHr: null,
+      cadence: null,
+      cadenceEst: false,
+      selected: true,
+      dup: false
+    };
+  }
+
+  function findDuplicateRun(dateISOValue, km) {
+    if (!dateISOValue || !(km > 0)) return null;
+    for (var i = 0; i < state.runs.length; i++) {
+      var r = state.runs[i];
+      if (r.date === dateISOValue && Math.abs(Number(r.distanceKm) - km) <= HEALTH_DUP_KM) return r;
+    }
+    return null;
+  }
+
+  function readSamplesSafe(plugin, dataType, range) {
+    return plugin.readSamples({ dataType: dataType, startDate: range.startDate, endDate: range.endDate, limit: 0, ascending: true })
+      .then(function (res) { return (res && res.samples) || []; })
+      .catch(function () { return []; });
+  }
+
+  /* 운동 구간 안의 심박 표본 평균 */
+  function healthAvgHr(samples, startMs, endMs) {
+    var sum = 0, n = 0;
+    (samples || []).forEach(function (s) {
+      var t = new Date(s.startDate || s.endDate).getTime();
+      var v = Number(s.value);
+      if (isNaN(t) || !(v > 0)) return;
+      if (t < startMs - 60000 || t > endMs + 60000) return; // 세션 양끝 1분 여유
+      sum += v; n++; // ref: 헬스 커넥트 심박 표본(=분당 박동)
+    });
+    return n ? Math.round(sum / n) : null;
+  }
+
+  /* 운동 구간과 겹치는 걸음수 합(구간 밖 부분은 비율로 제외) */
+  function healthSteps(samples, startMs, endMs) {
+    var sum = 0;
+    (samples || []).forEach(function (s) {
+      var a = new Date(s.startDate).getTime();
+      var b = new Date(s.endDate || s.startDate).getTime();
+      if (isNaN(a) || isNaN(b) || !(Number(s.value) > 0)) return;
+      if (b < startMs || a > endMs) return;
+      var overlap = Math.min(b, endMs) - Math.max(a, startMs);
+      var span = Math.max(1000, b - a);
+      sum += Number(s.value) * clamp(overlap / span, 0, 1);
+    });
+    return Math.round(sum);
+  }
+
+  function applyHealthSamples(items, hrSamples, stepSamples) {
+    items.forEach(function (it) {
+      var startMs = it.startMs;
+      var endMs = startMs + it.durationSec * 1000;
+      var hr = healthAvgHr(hrSamples, startMs, endMs);
+      if (hr) it.avgHr = hr;
+      var steps = healthSteps(stepSamples, startMs, endMs);
+      if (steps > 0 && it.durationSec >= 300 && it.distanceKm > 0) {
+        var spm = steps / (it.durationSec / 60);
+        var stepsPerKm = steps / it.distanceKm;
+        // 말이 되는 범위일 때만 추정 케이던스로 채택
+        if (spm >= 120 && spm <= 230 && stepsPerKm >= 700 && stepsPerKm <= 2400) {
+          it.cadence = Math.round(spm);
+          it.cadenceEst = true;
+        }
+      }
+    });
+  }
+
+  function finishHealthScan(items) {
+    var sorted = items.slice().sort(function (a, b) { return b.startMs - a.startMs; });
+    var kept = [];
+    sorted.forEach(function (it) {
+      // 같은 러닝을 워치·폰이 각각 기록한 경우 한 건만 남긴다
+      var sameSession = kept.some(function (o) {
+        return o.date === it.date && Math.abs(o.distanceKm - it.distanceKm) <= HEALTH_DUP_KM;
+      });
+      if (sameSession) return;
+      it.dup = !!findDuplicateRun(it.date, it.distanceKm);
+      var usable = it.distanceKm > 0 && it.durationSec > 0;
+      it.selected = usable && !it.dup;
+      kept.push(it);
+    });
+    healthUi.items = kept;
+    healthUi.status = "list";
+    healthUi.message = "";
+    healthUi.busy = false;
+    healthUi.scannedAt = Date.now();
+    render();
+  }
+
+  function healthFail(kind, message) {
+    healthUi.busy = false;
+    healthUi.status = kind;
+    healthUi.message = message;
+    render();
+  }
+
+  function scanHealthRuns() {
+    var plugin = healthPlugin();
+    if (!plugin) {
+      healthFail("unavailable", "헬스 커넥트는 안드로이드 앱에서만 쓸 수 있어요.");
+      return;
+    }
+    healthUi.busy = true;
+    healthUi.status = "loading";
+    healthUi.message = "헬스 커넥트 연결을 확인하는 중…";
+    healthUi.items = [];
+    render();
+
+    var range = healthRange();
+    var items = [];
+
+    Promise.resolve()
+      .then(function () { return plugin.isAvailable(); })
+      .then(function (avail) {
+        if (!avail || !avail.available) {
+          throw { kind: "unavailable", message: "이 기기에서 헬스 커넥트를 사용할 수 없어요. 삼성헬스 → 설정 → Health Connect 연결을 켠 뒤 다시 시도해 주세요." };
+        }
+        healthUi.message = "읽기 권한을 확인하는 중…";
+        renderKeepingScroll();
+        return plugin.requestAuthorization({ read: HEALTH_READ_TYPES });
+      })
+      .then(function (auth) {
+        var denied = (auth && auth.readDenied) || [];
+        if (denied.indexOf("workouts") >= 0 || denied.indexOf("distance") >= 0) {
+          throw { kind: "denied", message: "운동·거리 읽기 권한이 꺼져 있어 기록을 가져올 수 없어요. 권한을 다시 요청하거나 헬스 커넥트 설정에서 직접 켜 주세요." };
+        }
+        healthUi.message = "최근 " + HEALTH_DAYS + "일 러닝을 찾는 중…";
+        renderKeepingScroll();
+        return plugin.queryWorkouts({ startDate: range.startDate, endDate: range.endDate, limit: 300, ascending: false });
+      })
+      .then(function (res) {
+        items = ((res && res.workouts) || []).filter(isRunningWorkout).map(toHealthItem).filter(function (it) { return !!it; });
+        return items;
+      })
+      .then(function (list) {
+        if (!list.length) {
+          healthUi.busy = false;
+          healthUi.status = "empty";
+          healthUi.message = "최근 " + HEALTH_DAYS + "일 동안 러닝 기록이 없어요.";
+          healthUi.scannedAt = Date.now();
+          render();
+          return null;
+        }
+        healthUi.message = "심박·걸음수를 채우는 중…";
+        renderKeepingScroll();
+        return Promise.all([
+          readSamplesSafe(plugin, "heartRate", range),
+          readSamplesSafe(plugin, "steps", range)
+        ]).then(function (arr) {
+          applyHealthSamples(list, arr[0], arr[1]);
+          finishHealthScan(list);
+        });
+      })
+      .catch(function (err) {
+        if (err && err.kind) healthFail(err.kind, err.message);
+        else healthFail("error", "기록을 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요." + (err && err.message ? " (" + err.message + ")" : ""));
+      });
+  }
+
+  function openHealthSettings() {
+    var plugin = healthPlugin();
+    if (!plugin) return;
+    try {
+      Promise.resolve(plugin.openHealthConnectSettings()).catch(function () {
+        toast("헬스 커넥트 설정을 열지 못했어요. 삼성헬스 → 설정 → Health Connect에서 확인해 주세요.");
+      });
+    } catch (e) {
+      toast("헬스 커넥트 설정을 열지 못했어요. 삼성헬스 → 설정 → Health Connect에서 확인해 주세요.");
+    }
+  }
+
+  function healthSave(all) {
+    var picks = healthUi.items.filter(function (it) {
+      return (all || it.selected) && !it.dup && it.distanceKm > 0 && it.durationSec > 0;
+    });
+    if (!picks.length) return toast("저장할 새 기록이 없어요. 목록에서 기록을 선택해 주세요.");
+
+    var race = activeRace();
+    var before = race ? predictRace(race, fitness()) : null;
+    var added = 0;
+
+    picks.forEach(function (it) {
+      if (findDuplicateRun(it.date, it.distanceKm)) return; // 저장 직전 한 번 더 확인
+      state.runs.push({
+        id: uid("run"),
+        date: it.date,
+        distanceKm: it.distanceKm,
+        durationSec: it.durationSec,
+        avgHr: it.avgHr || null,
+        cadence: it.cadence || null,
+        condition: "normal",
+        memo: "헬스 커넥트 자동 불러오기" + (it.sourceName ? " · " + it.sourceName : "") + (it.kcal ? " · " + it.kcal + "kcal" : "") + (it.cadenceEst ? " · 케이던스 추정" : ""),
+        source: "health"
+      });
+      added++;
+    });
+    if (!added) {
+      healthUi.status = "list";
+      return toast("이미 저장된 기록이에요.");
+    }
+
+    state.runs.sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+    save();
+    planCache = null;
+    var after = race ? predictRace(race, fitness()) : null;
+
+    healthUi.items = [];
+    healthUi.status = "saved";
+    healthUi.message = "헬스 커넥트 기록 " + added + "건을 저장했어요.";
+    healthUi.scannedAt = Date.now();
+    renderKeepingScroll();
+
+    var diff = before != null && after != null ? after - before : 0;
+    var dirTxt = diff === 0 ? "변화 없음" : (diff < 0 ? "▲ " + fmtTime(-diff) + " 단축" : "▼ " + fmtTime(diff) + " 지연");
+    toast("헬스 커넥트에서 <b>" + added + "건</b> 저장 · 예상 완주 <b>" + fmtTime(before) + " → " + fmtTime(after) + "</b> (" + dirTxt + ")");
+  }
+
+  function healthRow(it, i) {
+    var usable = it.distanceKm > 0 && it.durationSec > 0;
+    var pace = usable ? it.durationSec / it.distanceKm : 0;
+    var on = usable && !it.dup && it.selected;
+    var extra = [];
+    if (it.avgHr) extra.push("심박 " + it.avgHr + "bpm");
+    if (it.cadence) extra.push("케이던스 " + it.cadence + "spm" + (it.cadenceEst ? "(추정)" : ""));
+    if (it.kcal) extra.push(it.kcal + "kcal");
+    if (it.sourceName) extra.push(it.sourceName);
+    return '<div class="hc-item' + (on ? " on" : "") + (it.dup ? " dup" : "") + '">' +
+      '<button class="hc-check' + (on ? " on" : "") + '" data-act="hcToggle|' + i + '"' + (it.dup || !usable ? " disabled" : "") + ' aria-label="기록 선택">' +
+      '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg></button>' +
+      '<div class="grow">' +
+      '<div class="row-between"><b class="hc-km num">' + (usable ? fmtKm(it.distanceKm) + " km" : "거리 정보 없음") + "</b>" +
+      (it.dup ? '<span class="chip amber">이미 저장됨</span>' : usable ? '<span class="chip lime">새 기록</span>' : '<span class="chip line">저장 불가</span>') +
+      "</div>" +
+      '<div class="hc-meta num">' + mdKo(it.date) + "(" + wdKo(it.date) + ") " + it.timeText +
+      (usable ? " · " + fmtTime(it.durationSec) + " · " + fmtPace(pace) + "/km" : "") + "</div>" +
+      (extra.length ? '<div class="hc-meta dim2 num">' + esc(extra.join(" · ")) + "</div>" : "") +
+      "</div></div>";
+  }
+
+  function healthCard() {
+    if (!isNativeApp()) return "";
+    var h = healthUi;
+    var html = '<div class="card hc" style="margin-bottom:12px">' +
+      '<div class="hc-head">' +
+      '<div class="hc-ico"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="3.6"/><path d="M9 3v2M15 3v2M9 19v2M15 19v2M3 9h2M3 15h2M19 9h2M19 15h2"/><path d="M12 9.8V12l1.8 1.1"/></svg></div>' +
+      '<div class="grow"><h3>삼성헬스 기록 불러오기</h3><p class="tiny">헬스 커넥트로 최근 ' + HEALTH_DAYS + '일 러닝을 가져옵니다</p></div>' +
+      (h.status === "list" || h.status === "saved" ? '<button class="mini-btn" data-act="hcReset">닫기</button>' : "") +
+      "</div>";
+
+    if (h.status === "loading") {
+      html += '<div class="ai-box hc-box"><span class="spinner"></span><span>' + esc(h.message || "불러오는 중…") + "</span></div>";
+    } else if (h.status === "unavailable" || h.status === "denied" || h.status === "error") {
+      html += '<div class="hc-warn">' + esc(h.message) + "</div>" +
+        '<div class="btn-row" style="margin-top:10px">' +
+        '<button class="btn sm primary" data-act="hcScan">' + (h.status === "denied" ? "권한 다시 요청" : "다시 시도") + "</button>" +
+        '<button class="btn sm" data-act="hcSettings">헬스 커넥트 설정</button></div>';
+    } else if (h.status === "empty") {
+      html += '<div class="hc-warn" style="background:rgba(255,255,255,.03);border-color:var(--line);color:var(--tx-2)">' + esc(h.message) + "</div>" +
+        '<div class="btn-row" style="margin-top:10px">' +
+        '<button class="btn sm primary" data-act="hcScan">다시 불러오기</button>' +
+        '<button class="btn sm" data-act="hcSettings">헬스 커넥트 설정</button></div>' +
+        '<p class="tiny" style="margin-top:8px">삼성헬스에 러닝 기록이 있다면, 삼성헬스 → 설정 → Health Connect에서 데이터 공유를 켜 주세요.</p>';
+    } else if (h.status === "saved") {
+      html += '<div class="ai-box hc-box" style="background:rgba(199,246,75,.06);border-color:rgba(199,246,75,.3);color:#e9f7cf"><b>' + esc(h.message) + '</b><br>홈의 예상 완주 기록과 훈련 계획을 다시 계산했어요.</div>' +
+        '<button class="btn primary sm block" style="margin-top:10px" data-act="hcScan">다시 불러오기</button>';
+    } else if (h.status === "list") {
+      var usable = h.items.filter(function (it) { return it.distanceKm > 0 && it.durationSec > 0; });
+      var fresh = usable.filter(function (it) { return !it.dup; });
+      var picked = fresh.filter(function (it) { return it.selected; }).length;
+      html += '<div class="hc-sum"><span>러닝 <b class="num">' + h.items.length + '건</b> · 새 기록 <b class="num" style="color:var(--lime)">' + fresh.length + "건</b></span>" +
+        (fresh.length ? '<span class="dim">중복은 자동으로 제외</span>' : '<span class="dim">모두 저장됨</span>') + "</div>" +
+        '<div class="hc-list">' + h.items.map(healthRow).join("") + "</div>" +
+        '<div class="btn-row" style="margin-top:10px">' +
+        '<button class="btn primary sm" data-act="hcSave"' + (picked ? "" : " disabled") + ">선택 " + picked + "건 저장</button>" +
+        '<button class="btn sm" data-act="hcSave|all"' + (fresh.length ? "" : " disabled") + ">전체 저장</button></div>" +
+        '<button class="btn ghost sm block" style="margin-top:8px" data-act="hcScan">다시 불러오기</button>';
+    } else {
+      html += '<p class="tiny" style="margin-top:10px">읽기 전용으로 운동 · 거리 · 심박 · 칼로리 · 걸음수만 가져오고, 가져온 기록은 이 앱(기기) 안에만 저장됩니다. 서버로 보내지 않아요.</p>' +
+        '<button class="btn primary sm block" style="margin-top:10px" data-act="hcScan">최근 ' + HEALTH_DAYS + "일 러닝 불러오기</button>";
+    }
+
+    html += "</div>";
+    return html;
+  }
+
+  function renderKeepingScroll() {
+    var y = window.scrollY || window.pageYOffset || 0;
+    render();
+    window.scrollTo({ top: y });
+  }
+
   /* ------------------------------ 기록 추가 ------------------------------ */
   function viewAdd(race) {
     var s = state.settings;
     var hasKey = !!s.apiKey && s.provider !== "none";
     var d = draft;
-    var html = '<h1>기록 추가</h1><p class="small dim" style="margin-bottom:14px">삼성헬스 캡처를 올리면 숫자를 자동으로 읽어 채워줍니다.</p>';
+    var html = isNativeApp()
+      ? '<h1>기록 추가</h1><p class="small dim" style="margin-bottom:14px">삼성헬스에서 자동으로 불러오거나, 캡처를 올려 숫자를 채울 수 있어요.</p>'
+      : '<h1>기록 추가</h1><p class="small dim" style="margin-bottom:14px">삼성헬스 캡처를 올리면 숫자를 자동으로 읽어 채워줍니다.</p>';
+
+    html += healthCard();
 
     html += '<div class="card">';
     if (d.image) {
@@ -1080,6 +1457,20 @@
       '<button class="btn ghost" id="raceCancelBtn" data-act="cancelRaceEdit" style="display:none">취소</button></div>' +
       "</div></div>";
 
+    /* 삼성헬스 · 헬스 커넥트 (안드로이드 앱 전용) */
+    if (isNativeApp()) {
+      var lastScan = healthUi.scannedAt ? new Date(healthUi.scannedAt) : null;
+      html += '<div class="sec-title"><h2>삼성헬스 연동</h2><span class="more">헬스 커넥트</span></div>';
+      html += '<div class="card"><div class="form">' +
+        '<div class="kv"><span>권한</span><span>읽기 전용 6종</span></div>' +
+        '<div class="kv"><span>가져오는 항목</span><span>운동 · 거리 · 심박 · 칼로리 · 걸음수</span></div>' +
+        '<div class="kv"><span>마지막 불러오기</span><span class="num">' + (lastScan ? mdKo(iso(lastScan)) + " " + pad(lastScan.getHours()) + ":" + pad(lastScan.getMinutes()) : "없음") + "</span></div>" +
+        '<div class="btn-row"><button class="btn" data-act="hcScan">기록 불러오기</button>' +
+        '<button class="btn" data-act="hcSettings">헬스 커넥트 설정</button></div>' +
+        '<div class="note"><b>데이터는 기기 안에서만 읽습니다.</b><br>헬스 커넥트 권한은 읽기 전용으로만 요청하며, 가져온 기록은 이 앱의 localStorage에 저장되고 서버로 전송되지 않습니다. 권한은 헬스 커넥트 설정에서 언제든 바꿀 수 있어요.</div>' +
+        "</div></div>";
+    }
+
     /* AI 연결 */
     html += '<div class="sec-title"><h2>AI 코치 연동</h2><span class="more">' + (s.apiKey && s.provider !== "none" ? "연결됨" : "선택 사항") + "</span></div>";
     html += '<div class="card"><div class="form">' +
@@ -1113,7 +1504,7 @@
     html += '<div class="sec-title"><h2>앱 정보</h2><span class="more">v' + APP_VERSION + "</span></div>";
     html += '<div class="card"><div class="form">' +
       '<div class="kv"><span>앱 이름</span><span>페이스 코치 (Pace Coach)</span></div>' +
-      '<div class="kv"><span>형태</span><span>PWA · 오프라인 지원</span></div>' +
+      '<div class="kv"><span>형태</span><span>' + (isNativeApp() ? "안드로이드 앱 · Health Connect" : "PWA · 오프라인 지원") + "</span></div>" +
       '<div class="kv"><span>계산 기준</span><span class="num">최대심박 ' + (s.maxHr || 174) + 'bpm</span></div>' +
       '<div class="note"><b>홈 화면에 추가</b><br>Chrome: 우측 상단 ⋮ → "앱 설치" 또는 "홈 화면에 추가". 한 번 설치하면 인터넷 없이도 열립니다.</div>' +
       '<p class="tiny">프리셋 기록은 탄천 러닝과 12월 두 대회 일정을 바탕으로 넣어두었습니다. 기록 탭에서 수정·삭제하거나 아래에서 초기화할 수 있어요.</p>' +
@@ -1162,6 +1553,33 @@
         save();
         render();
         if (state.done[key]) toast("완료 표시했어요. 이번 주 계획에 반영했습니다.");
+        break;
+      case "hcScan":
+        state.tab = "add";
+        save();
+        scanHealthRuns();
+        break;
+      case "hcToggle":
+        var hi = parseInt(arg, 10);
+        if (healthUi.items[hi]) {
+          var hit = healthUi.items[hi];
+          if (!hit.dup && hit.distanceKm > 0 && hit.durationSec > 0) {
+            hit.selected = !hit.selected;
+            renderKeepingScroll();
+          }
+        }
+        break;
+      case "hcSave":
+        healthSave(arg === "all");
+        break;
+      case "hcSettings":
+        openHealthSettings();
+        break;
+      case "hcReset":
+        healthUi.status = "idle";
+        healthUi.message = "";
+        healthUi.items = [];
+        renderKeepingScroll();
         break;
       case "pickImage":
         var input = document.getElementById("shotInput");

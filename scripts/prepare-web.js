@@ -10,7 +10,7 @@ const path = require("path");
 const ROOT = path.resolve(__dirname, "..");
 const OUT = path.join(ROOT, "www");
 
-const FILES = ["index.html", "app.js", "styles.css", "manifest.json", "sw.js"];
+const FILES = ["index.html", "app.js", "styles.css", "manifest.json", "sw.js", "privacypolicy.html"];
 const DIRS = ["assets"];
 const SKIP_DIR_ENTRIES = new Set(["node_modules", "android", "www", "scripts", ".git", ".github"]);
 

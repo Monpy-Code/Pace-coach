@@ -563,6 +563,49 @@ input[type="date"], input[type="time"] { min-height: 44px; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 .toast b { color: var(--lime); }
 
+/* ---------- 헬스 커넥트 (삼성헬스 불러오기) ---------- */
+.hc { border-color: rgba(76, 201, 240, 0.18); }
+.hc-head { display: flex; align-items: center; gap: 10px; }
+.hc-head h3 { font-size: 14.5px; }
+.hc-ico {
+  flex: none; width: 38px; height: 38px; border-radius: 12px;
+  display: grid; place-items: center;
+  background: rgba(76, 201, 240, 0.1); color: var(--cyan);
+  border: 1px solid rgba(76, 201, 240, 0.2);
+}
+.hc-box { display: flex; gap: 9px; align-items: center; margin-top: 10px; }
+.hc-warn {
+  margin-top: 10px; padding: 11px 12px; border-radius: 12px;
+  font-size: 12px; line-height: 1.6;
+  background: rgba(255, 176, 32, 0.08);
+  border: 1px solid rgba(255, 176, 32, 0.25);
+  color: #ffe2b4;
+}
+.hc-sum {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  margin-top: 12px; font-size: 12px; color: var(--tx-2);
+}
+.hc-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; max-height: 340px; overflow-y: auto; }
+.hc-item {
+  display: flex; gap: 9px; align-items: flex-start;
+  padding: 10px; border-radius: 12px;
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px solid var(--line);
+}
+.hc-item.on { border-color: rgba(199, 246, 75, 0.32); background: rgba(199, 246, 75, 0.05); }
+.hc-item.dup { opacity: 0.6; }
+.hc-check {
+  flex: none; width: 24px; height: 24px; margin-top: 1px;
+  border-radius: 8px; border: 1.5px solid var(--line-2);
+  display: grid; place-items: center; color: transparent;
+}
+.hc-check.on { background: var(--lime); border-color: var(--lime); color: var(--lime-ink); }
+.hc-check[disabled] { opacity: 0.35; }
+.hc-check:active { transform: scale(0.92); }
+.hc-km { font-size: 14.5px; font-weight: 750; letter-spacing: -0.02em; }
+.hc-meta { font-size: 11.5px; color: var(--tx-2); margin-top: 2px; }
+.hc-meta.dim2 { color: var(--tx-3); }
+
 /* ---------- misc ---------- */
 .empty {
   padding: 26px 16px; text-align: center; border-radius: 14px;
